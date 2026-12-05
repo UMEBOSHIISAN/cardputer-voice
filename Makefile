@@ -6,6 +6,7 @@ mac:
 	swiftc -O mac/VoiceMIDI.swift -o mac/voice-midi
 
 test:
+	python3 -B tools/songs.py --check
 	python3 tools/check.py
 
 release: firmware test

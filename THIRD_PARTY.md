@@ -38,6 +38,8 @@ Arduinoライブラリを変更して再リンクするときは、PlatformIOが
 
 ## デモ曲
 
+1.1.0では下の「さくらさくら」「君が代」「ふるさと」のMIDIと歌詞を `tools/songs.py` で変換し、ファームウェアに内蔵しています（`src/songs.hpp`）。出典と利用条件は同じです。
+
 - **かえるのうた**　「かえるのうた」の6モーラに合わせた、半音・強弱・ビブラートの練習フレーズ。
 - **さくらさくら**　日本の伝承曲。Shin-Itchiro Yokoyama / Spyridon Papanastasiou の譜面を参照し、単旋律MIDIと母音の割り当てに翻案。[原譜](https://imslp.org/wiki/User:Tsester/Sakura_Sakura_(Yokoyama,_Shin-Itchiro))・[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
 - **君が代**　内閣府掲載の楽譜から単旋律を採譜。テンポはこのデモ用に四分音符60。[内閣府「国旗・国歌」](https://www8.cao.go.jp/chosei/kokkikokka/kokkikokka)

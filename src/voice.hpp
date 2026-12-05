@@ -20,10 +20,11 @@ struct Keys {
     unsigned attack = 0;
     bool palatal = false, localVowelPressed = false;
     float bend = 0, modulation = 0, expression = 1, velocity = 1;
+    int octave = 0; // Built-in keyboard only, -2..2.
 
     int soundingNote() const {
         static constexpr int scale[] = {60,62,64,65,67,69,71,72};
-        return midiPitch >= 0 ? midiPitch : (note < 0 ? -1 : scale[note]);
+        return midiPitch >= 0 ? midiPitch : (note < 0 ? -1 : scale[note] + 12*octave);
     }
 
     void update(const char* held, size_t count) {

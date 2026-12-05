@@ -1,17 +1,51 @@
 #include <M5Cardputer.h>
+#include <Preferences.h>
 #include "screen.hpp"
 #include "midi_usb.hpp"
+#include "effects.hpp"
 
 namespace {
 Voice voice;
 Keys keys, localKeys;
 MidiInput midi;
+Controls controls;
+KeySender sender;
+SongPlayer player;
+Effects effects;
+Preferences store;
+bool storeReady=false, lyricsPending=false;
+uint32_t lastSound=0;
+int shownSong=-1;
+Modes shownModes;
 bool usbStarted=false, wasReady=false;
 VoiceScreen screen;
 constexpr int frames = 128;
 int16_t buffers[3][frames];
 unsigned nextBuffer = 0;
 bool speakerReady = false;
+
+void restoreLyrics() {
+    storeReady=store.begin("voice",false);
+    if (!storeReady || !store.isKey("lyrics")) return;
+    uint8_t saved[MidiInput::lyricBytes];
+    const size_t size=store.getBytesLength("lyrics");
+    if (size<=sizeof(saved) && store.getBytes("lyrics",saved,size)==size) midi.loadLyrics(saved,size);
+}
+
+// A flash write stalls audio, so wait for two silent seconds (a song may reload lyrics between
+// verses). Writes only when the lyrics differ from what is stored.
+void keepLyrics(uint32_t now, bool sounding) {
+    if (midi.takeLyricsChanged()) { lyricsPending=true; lastSound=now; }
+    if (sounding) lastSound=now;
+    if (!lyricsPending || !storeReady || now-lastSound<2000) return;
+    lyricsPending=false;
+    uint8_t next[MidiInput::lyricBytes], old[MidiInput::lyricBytes];
+    const size_t size=midi.saveLyrics(next);
+    const size_t stored=store.isKey("lyrics") ? store.getBytesLength("lyrics") : 0;
+    if (!size) { if (stored) store.remove("lyrics"); return; }
+    if (stored==size && store.getBytes("lyrics",old,size)==size && !memcmp(next,old,size)) return;
+    store.putBytes("lyrics",next,size);
+}
 }
 
 void setup() {
@@ -20,6 +54,7 @@ void setup() {
     M5Cardputer.begin(cfg,true);
     screen.begin();
     screen.select(keys);
+    restoreLyrics();
 
     usbStarted=startMidiUsb();
     if (!usbStarted) M5Cardputer.Display.drawString("USB MIDI error", 78, 1);
@@ -49,25 +84,43 @@ void loop() {
     const int lastNote=keys.soundingNote(), lastVowel=keys.vowel;
     const int lastConsonant=keys.consonant;
     bool lastGlide=keys.palatal;
+    const uint32_t now=millis();
+    const int song=controls.update(held,count);
+    localKeys.octave=controls.modes.octave;
     localKeys.update(held,count);
+    // A note key on the built-in keyboard takes over from a playing song.
+    if (song>=0) player.toggle(song,now);
+    else if (localKeys.note>=0) player.stop();
+    player.tick(now);
     if (localKeys.localVowelPressed) midi.selectVowel(localKeys.vowel);
     const bool ready=usbStarted && tud_ready();
-    if (!ready && wasReady) midi.disconnect();
+    if (!ready && wasReady) { midi.disconnect(); sender.reset(); }
     wasReady=ready;
     if (ready) {
         uint8_t packet[4];
         for(int i=0; i<16 && tud_midi_packet_read(packet); ++i) midi.packet(packet);
+        uint8_t out[3][4];
+        const int n=sender.update(controls.modes.send,localKeys.soundingNote(),localKeys.vowel,out);
+        for (int i=0; i<n; ++i) tud_midi_packet_write(out[i]);
     }
     keys=localKeys;
     midi.apply(keys);
+    player.apply(keys);
+    if (controls.modes.vibrato) keys.modulation=std::max(keys.modulation,.8f);
+    keepLyrics(now, voice.needsAudio(keys) || effects.ringing());
     auto& speaker = M5Cardputer.Speaker;
-    for (int i=0; i<2 && voice.needsAudio(keys) && speaker.isPlaying(0)<2; ++i) {
+    for (int i=0; i<2 && (voice.needsAudio(keys) || effects.ringing()) && speaker.isPlaying(0)<2; ++i) {
         auto* pcm = buffers[nextBuffer];
         voice.render(keys, pcm, frames);
+        effects.process(controls.modes, keys, pcm, frames);
         if (!speaker.playRaw(pcm, frames, Voice::rate, false, 1, 0)) break;
         nextBuffer = (nextBuffer + 1) % 3;
     }
     if (keys.soundingNote()!=lastNote || keys.vowel!=lastVowel || keys.consonant!=lastConsonant || keys.palatal!=lastGlide) screen.select(keys);
-    screen.update(keys, buffers[(nextBuffer + 2) % 3], frames, millis());
+    if (player.playing()!=shownSong || controls.modes!=shownModes) {
+        shownSong=player.playing(); shownModes=controls.modes;
+        screen.footer(shownModes,shownSong);
+    }
+    screen.update(keys, buffers[(nextBuffer + 2) % 3], frames, millis(), controls.modes, player.progress(millis()));
     delay(1);
 }
