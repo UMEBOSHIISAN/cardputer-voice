@@ -23,27 +23,32 @@ struct Keys {
     int octave = 0; // Built-in keyboard only, -2..2.
 
     int soundingNote() const {
-        static constexpr int scale[] = {60,62,64,65,67,69,71,72};
+        // 0..7 are the white keys, 13..17 the black keys.
+        static constexpr int scale[] = {60,62,64,65,67,69,71,72,0,0,0,0,0,61,63,66,68,70};
         return midiPitch >= 0 ? midiPitch : (note < 0 ? -1 : scale[note] + 12*octave);
     }
 
     void update(const char* held, size_t count) {
         constexpr char notes[] = "zxcvbnm,";
+        constexpr char sharps[] = "sdghj";
         unsigned now = 0;
         for (size_t i = 0; i < count; ++i) {
             const char key = held[i];
             const char* found = key ? std::strchr(notes, key) : nullptr;
             if (found) now |= 1u << (found - notes);
             if (key >= '1' && key <= '5') now |= 1u << (8 + key - '1');
+            const char* black = key ? std::strchr(sharps, key) : nullptr;
+            if (black) now |= 1u << (13 + black - sharps);
         }
         const unsigned pressed = now & ~previous;
-        localVowelPressed = (pressed >> 8) != 0;
+        localVowelPressed = (pressed & 0x1f00u) != 0;
         int retained = 0;
         for (int i = 0; i < depth; ++i) {
             if (now & (1u << order[i])) order[retained++] = order[i];
         }
         depth = retained;
-        for (int n = 0; n < 8; ++n) {
+        for (int n = 0; n < noteBits; ++n) {
+            if (n >= 8 && n < 13) continue;
             if (pressed & (1u << n)) order[depth++] = n;
         }
         note = depth ? order[depth - 1] : -1;
@@ -54,13 +59,19 @@ struct Keys {
     }
 private:
     unsigned previous = 0;
-    int order[8] = {}, depth = 0;
+    static constexpr int noteBits = 18;
+    int order[noteBits] = {}, depth = 0;
 };
 
 class Voice {
 public:
     static constexpr int rate = 22050;
+    // The wavetables are shared, so a second voice (the looper) costs almost no memory.
     void begin() {
+        static bool built = false;
+        if (built) return;
+        built = true;
+        auto& sine = shared().sine; auto& table = shared().table; auto& increment = shared().increment;
         // ANAT.vowelRef, from the Japanese Vocal Tract Simulator.
         constexpr float formants[][3] = {{755,1175,2860},{315,2240,3040},
             {375,1360,2280},{500,1770,2620},{500,860,2740}};
@@ -94,6 +105,7 @@ public:
     }
 
     void render(const Keys& keys, int16_t* out, size_t count) {
+        auto& sine = shared().sine; auto& table = shared().table; auto& increment = shared().increment;
         const int note = keys.soundingNote();
         const bool held = note >= 0;
         if (held && amplitude == 0)
@@ -144,6 +156,7 @@ public:
     }
 private:
     float articulated(float vowel, int index) {
+        auto& sine = shared().sine; auto& table = shared().table;
         if (consonant==Open) return vowel;
         if (consonant==Closure) return 0;
         const float hum = 14000*sine[index]+2600*sine[(index*2)%period];
@@ -177,9 +190,13 @@ private:
         return initial+(vowel-initial)*mix;
     }
     static constexpr int period=128;
-    int16_t table[61][5][period] = {};
-    float sine[period] = {};
-    uint32_t increment[61] = {}, phase = 0, lfo = 0, noise=1;
+    struct Tables {
+        int16_t table[61][5][period];
+        float sine[period];
+        uint32_t increment[61];
+    };
+    static Tables& shared() { static Tables tables; return tables; }
+    uint32_t phase = 0, lfo = 0, noise=1;
     float weights[5] = {1,0,0,0,0}, amplitude = 0, previousNoise=0, lowNoise=0;
     int pitch = 24, rampLeft = 0, consonant=Open, onset=4096;
     unsigned lastAttack=0;
