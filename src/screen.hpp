@@ -3,6 +3,7 @@
 #include "visual.hpp"
 #include "player.hpp"
 #include "controls.hpp"
+#include "looper.hpp"
 
 class VoiceScreen {
 public:
@@ -23,7 +24,8 @@ public:
 
     void select(const Keys& keys) {
         static const char* vowels[] = {"あ","い","う","え","お"};
-        static const char* notes[] = {"ド","レ","ミ","ファ","ソ","ラ","シ","高ド"};
+        static const char* notes[] = {"ド","レ","ミ","ファ","ソ","ラ","シ","高ド","","","","","",
+            "ド#","レ#","ファ#","ソ#","ラ#"};
         auto& lcd = M5Cardputer.Display;
         lcd.fillRect(126, 0, 114, 18, bg);
         lcd.setTextColor(signal, bg);
@@ -42,34 +44,40 @@ public:
         }
     }
 
-    // Bottom lines: the key guide until a mode or a song is on, then what is on.
-    void footer(const Modes& modes, int song) {
+    // Bottom lines: the key guide until something is on, then what is on.
+    void footer(const Modes& modes, int song, Looper::State loop = Looper::Empty,
+                bool noImu = false) {
         auto& lcd = M5Cardputer.Display;
         lcd.fillRect(0, 115, 240, 20, bg);
         lcd.setFont(&fonts::Font0);
-        if (!modes.any() && song < 0) {
+        if (!modes.any() && song < 0 && loop == Looper::Empty) {
             lcd.setTextColor(bone, bg);
-            lcd.drawString("ZXCVBNM, 1-5", 7, 117);
+            lcd.drawString("ZXCVBNM,+SDGHJ 1-5", 3, 117);
             lcd.setTextColor(tongue, bg);
-            lcd.drawString("QWE:SONG -=:OCT", 140, 117);
+            lcd.drawString("QWE:SONG R/T:LOOP", 135, 117);
             lcd.setTextColor(signal, bg);
-            lcd.drawString("6:VIB 7:CHOR 8:HOMII 9:ECHO 0:MIDI", 7, 126);
+            lcd.drawString("6-9:FX 0:MIDI U:ROBO I:TILT -=:OCT", 3, 126);
             return;
         }
-        static const char* const names[] = {"VIB","CHOR","HOMII","ECHO","MIDI"};
-        const bool on[] = {modes.vibrato,modes.chorus,modes.overtone,modes.echo,modes.send};
-        int x = 7;
-        for (int i = 0; i < 5; ++i) {
+        static const char* const names[] = {"VIB","CHOR","HOMII","ECHO","MIDI","ROBO","TILT"};
+        const bool on[] = {modes.vibrato,modes.chorus,modes.overtone,modes.echo,modes.send,
+                           modes.robot,modes.tilt};
+        int x = 3;
+        for (int i = 0; i < 7; ++i) {
             lcd.setTextColor(on[i] ? signal : grid, bg);
             lcd.drawString(names[i], x, 126);
-            x += 6*strlen(names[i]) + 10;
+            x += 6*strlen(names[i]) + 6;
         }
+        static const char* const loops[] = {"","LOOP:READY","LOOP:REC","LOOP:PLAY","LOOP:STOP"};
         lcd.setTextColor(bone, bg);
-        lcd.setCursor(7, 117);
+        lcd.setCursor(3, 117);
         lcd.printf("OCT %+d", modes.octave);
-        if (song >= 0) {
-            lcd.setTextColor(tongue, bg);
-            lcd.setCursor(70, 117);
+        lcd.setTextColor(loop == Looper::Recording ? tongue : bone, bg);
+        lcd.drawString(loops[loop], 48, 117);
+        lcd.setTextColor(tongue, bg);
+        if (noImu && modes.tilt) lcd.drawString("NO IMU", 114, 117);
+        else if (song >= 0) {
+            lcd.setCursor(114, 117);
             lcd.printf("> %s", songs[song].label);
         }
     }

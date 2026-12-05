@@ -2,12 +2,13 @@
 #include "voice.hpp"
 
 struct Modes {
-    bool vibrato = false, chorus = false, overtone = false, echo = false, send = false;
+    bool vibrato = false, chorus = false, overtone = false, echo = false, send = false, robot = false, tilt = false;
     int octave = 0;
-    bool any() const { return vibrato || chorus || overtone || echo || send || octave; }
+    bool any() const { return vibrato || chorus || overtone || echo || send || robot || tilt || octave; }
     bool operator!=(const Modes& o) const {
         return vibrato!=o.vibrato || chorus!=o.chorus || overtone!=o.overtone ||
-               echo!=o.echo || send!=o.send || octave!=o.octave;
+               echo!=o.echo || send!=o.send ||
+               robot!=o.robot || tilt!=o.tilt || octave!=o.octave;
     }
 };
 
@@ -15,9 +16,10 @@ struct Modes {
 class Controls {
 public:
     Modes modes;
+    bool loopRecord = false, loopPlay = false; // R and T went down in this update.
     // Returns the song (0..2) whose key went down in this update, or -1.
     int update(const char* held, size_t count) {
-        constexpr char table[] = "67890-=qwe";
+        constexpr char table[] = "67890-=qweuirt";
         unsigned now = 0;
         for (size_t i = 0; i < count; ++i) {
             const char* found = held[i] ? std::strchr(table, held[i]) : nullptr;
@@ -32,6 +34,10 @@ public:
         if (pressed & 16) modes.send = !modes.send;
         if ((pressed & 32) && modes.octave > -2) --modes.octave;
         if ((pressed & 64) && modes.octave < 2) ++modes.octave;
+        if (pressed & (1u << 10)) modes.robot = !modes.robot;
+        if (pressed & (1u << 11)) modes.tilt = !modes.tilt;
+        loopRecord = pressed & (1u << 12);
+        loopPlay = pressed & (1u << 13);
         for (int s = 0; s < 3; ++s)
             if (pressed & (128u << s)) return s;
         return -1;

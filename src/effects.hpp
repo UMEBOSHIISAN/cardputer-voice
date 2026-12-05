@@ -11,7 +11,7 @@ public:
         if (modes.echo && !echoOn) { std::memset(echoLine, 0, sizeof(echoLine)); echoAt = 0; }
         chorusOn = modes.chorus; echoOn = modes.echo;
         const bool overtone = modes.overtone || amount > 0;
-        if (!chorusOn && !echoOn && !overtone) { tail = 0; return; }
+        if (!chorusOn && !echoOn && !overtone && !modes.robot) { tail = 0; return; }
 
         const int note = keys.soundingNote();
         if (note >= 0) {
@@ -35,6 +35,12 @@ public:
         bool loud = false;
         for (size_t i = 0; i < count; ++i) {
             float x = pcm[i];
+            if (modes.robot) {
+                // Ring modulation by a 70 Hz triangle.
+                carrier += 13633943u;
+                const float ramp = carrier*(1.f/4294967296.f);
+                x *= 4.f*std::fabs(ramp - .5f) - 1.f;
+            }
             if (overtone) {
                 amount += ((modes.overtone ? 1.f : 0.f) - amount) * .003f;
                 const float band = gain*(x - x2) - a1*y1 - a2*y2;
@@ -75,6 +81,7 @@ private:
     int16_t chorusLine[chorusSize] = {}, echoLine[echoSize] = {};
     int chorusAt = 0, echoAt = 0, tail = 0;
     bool chorusOn = false, echoOn = false;
+    uint32_t carrier = 0;
     float amount = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
     float whistleHz = 1000, targetHz = 1000, drift = 0;
 };

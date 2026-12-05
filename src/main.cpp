@@ -3,6 +3,7 @@
 #include "screen.hpp"
 #include "midi_usb.hpp"
 #include "effects.hpp"
+#include "tilt.hpp"
 
 namespace {
 Voice voice;
@@ -12,6 +13,12 @@ Controls controls;
 KeySender sender;
 SongPlayer player;
 Effects effects;
+Voice loopVoice;
+Looper looper;
+Tilt tilt;
+int16_t loopBuffer[128];
+uint32_t lastTilt=0, lastGlide=0;
+Looper::State shownLoop=Looper::Empty;
 Preferences store;
 bool storeReady=false, lyricsPending=false;
 uint32_t lastSound=0;
@@ -59,6 +66,7 @@ void setup() {
     usbStarted=startMidiUsb();
     if (!usbStarted) M5Cardputer.Display.drawString("USB MIDI error", 78, 1);
     voice.begin();
+    loopVoice.begin();
     auto& speaker = M5Cardputer.Speaker;
     auto audio = speaker.config();
     audio.sample_rate = Voice::rate;
@@ -92,6 +100,19 @@ void loop() {
     if (song>=0) player.toggle(song,now);
     else if (localKeys.note>=0) player.stop();
     player.tick(now);
+    if (controls.loopRecord) looper.record(now);
+    if (controls.loopPlay) looper.play(now);
+    looper.tick(now, localKeys.soundingNote(), localKeys.vowel);
+    const Keys loopKeys=looper.keys();
+    const bool imu=M5.Imu.isEnabled();
+    if (!controls.modes.tilt) tilt.reset();
+    else if (imu && now-lastTilt>=30) {
+        lastTilt=now;
+        float x, y, z;
+        if (M5.Imu.getAccel(&x,&y,&z)) tilt.sample(x,y);
+    }
+    tilt.glide(now-lastGlide);
+    lastGlide=now;
     if (localKeys.localVowelPressed) midi.selectVowel(localKeys.vowel);
     const bool ready=usbStarted && tud_ready();
     if (!ready && wasReady) { midi.disconnect(); sender.reset(); }
@@ -107,19 +128,26 @@ void loop() {
     midi.apply(keys);
     player.apply(keys);
     if (controls.modes.vibrato) keys.modulation=std::max(keys.modulation,.8f);
-    keepLyrics(now, voice.needsAudio(keys) || effects.ringing());
+    keys.bend+=tilt.bend;
+    keys.modulation=std::max(keys.modulation,tilt.modulation);
+    keepLyrics(now, voice.needsAudio(keys) || effects.ringing() || looper.state()==Looper::Playing);
     auto& speaker = M5Cardputer.Speaker;
-    for (int i=0; i<2 && (voice.needsAudio(keys) || effects.ringing()) && speaker.isPlaying(0)<2; ++i) {
+    for (int i=0; i<2 && (voice.needsAudio(keys) || looper.state()==Looper::Playing || loopVoice.needsAudio(loopKeys) || effects.ringing()) && speaker.isPlaying(0)<2; ++i) {
         auto* pcm = buffers[nextBuffer];
         voice.render(keys, pcm, frames);
+        if (looper.active() || loopVoice.needsAudio(loopKeys)) {
+            loopVoice.render(loopKeys, loopBuffer, frames);
+            mixLoop(pcm, loopBuffer, frames);
+        }
         effects.process(controls.modes, keys, pcm, frames);
         if (!speaker.playRaw(pcm, frames, Voice::rate, false, 1, 0)) break;
         nextBuffer = (nextBuffer + 1) % 3;
     }
     if (keys.soundingNote()!=lastNote || keys.vowel!=lastVowel || keys.consonant!=lastConsonant || keys.palatal!=lastGlide) screen.select(keys);
-    if (player.playing()!=shownSong || controls.modes!=shownModes) {
+    if (player.playing()!=shownSong || controls.modes!=shownModes || looper.state()!=shownLoop) {
         shownSong=player.playing(); shownModes=controls.modes;
-        screen.footer(shownModes,shownSong);
+        shownLoop=looper.state();
+        screen.footer(shownModes,shownSong,shownLoop,!imu);
     }
     screen.update(keys, buffers[(nextBuffer + 2) % 3], frames, millis(), controls.modes, player.progress(millis()));
     delay(1);
