@@ -1,6 +1,8 @@
 #pragma once
 #include <M5Cardputer.h>
 #include "visual.hpp"
+#include "player.hpp"
+#include "controls.hpp"
 
 class VoiceScreen {
 public:
@@ -14,10 +16,7 @@ public:
         lcd.setFont(&fonts::Font0);
         lcd.setTextColor(grid, bg);
         lcd.drawFastHLine(4, 19, 232, grid);
-        lcd.setTextColor(bone, bg);
-        lcd.drawString("Z X C V B N M ,", 7, 119);
-        lcd.setTextColor(tongue, bg);
-        lcd.drawString("1:A 2:I 3:U 4:E 5:O", 119, 119);
+        footer(Modes{}, -1);
         frame.setColorDepth(8);
         available = frame.createSprite(240, 92) != nullptr;
     }
@@ -43,7 +42,40 @@ public:
         }
     }
 
-    void update(const Keys& keys, const int16_t* pcm, size_t count, uint32_t now) {
+    // Bottom lines: the key guide until a mode or a song is on, then what is on.
+    void footer(const Modes& modes, int song) {
+        auto& lcd = M5Cardputer.Display;
+        lcd.fillRect(0, 115, 240, 20, bg);
+        lcd.setFont(&fonts::Font0);
+        if (!modes.any() && song < 0) {
+            lcd.setTextColor(bone, bg);
+            lcd.drawString("ZXCVBNM, 1-5", 7, 117);
+            lcd.setTextColor(tongue, bg);
+            lcd.drawString("QWE:SONG -=:OCT", 140, 117);
+            lcd.setTextColor(signal, bg);
+            lcd.drawString("6:VIB 7:CHOR 8:HOMII 9:ECHO 0:MIDI", 7, 126);
+            return;
+        }
+        static const char* const names[] = {"VIB","CHOR","HOMII","ECHO","MIDI"};
+        const bool on[] = {modes.vibrato,modes.chorus,modes.overtone,modes.echo,modes.send};
+        int x = 7;
+        for (int i = 0; i < 5; ++i) {
+            lcd.setTextColor(on[i] ? signal : grid, bg);
+            lcd.drawString(names[i], x, 126);
+            x += 6*strlen(names[i]) + 10;
+        }
+        lcd.setTextColor(bone, bg);
+        lcd.setCursor(7, 117);
+        lcd.printf("OCT %+d", modes.octave);
+        if (song >= 0) {
+            lcd.setTextColor(tongue, bg);
+            lcd.setCursor(70, 117);
+            lcd.printf("> %s", songs[song].label);
+        }
+    }
+
+    void update(const Keys& keys, const int16_t* pcm, size_t count, uint32_t now,
+                const Modes& modes, float progress) {
         // Start the slowed cycle with the onset of each note.
         if (keys.soundingNote()!=lastNote || keys.attack!=lastAttack) {
             noteStarted=now; lastNote=keys.soundingNote(); lastAttack=keys.attack;
@@ -53,7 +85,12 @@ public:
         frame.fillSprite(bg);
         drawHead(keys.vowel);
         drawFolds(foldGap(keys.soundingNote(), (now - noteStarted) * .001f));
-        drawScope(pcm, count);
+        if (modes.overtone && keys.soundingNote()>=0) drawRings(now);
+        drawScope(pcm, count, 0, signal);
+        if (modes.chorus) { drawScope(pcm, count, -6, grid); drawScope(pcm, count, 6, tissue); }
+        if (modes.echo) drawScope(previousPcm, std::min(count, size_t(128)), 3, bone);
+        std::memcpy(previousPcm, pcm, std::min(count, size_t(128))*sizeof(int16_t));
+        if (progress>0) frame.fillRect(0, 0, int(240*progress), 2, tongue);
         frame.pushSprite(&M5Cardputer.Display, 0, 21);
     }
 private:
@@ -105,11 +142,25 @@ private:
         frame.drawString("声帯",202,15);
     }
 
-    void drawScope(const int16_t* pcm, size_t count) {
-        constexpr int y = 77, left = 6, width = 228;
-        for (int x = left; x <= left+width; x += 19)
-            frame.drawFastVLine(x, y-10, 21, grid);
-        frame.drawFastHLine(left, y, width, grid);
+    int16_t previousPcm[128] = {};
+
+    // Rings around the vocal folds while the overtone whistle sounds.
+    void drawRings(uint32_t now) {
+        for (int i = 0; i < 3; ++i) {
+            const int r = 29 + int((now/40 + i*7) % 21);
+            frame.drawCircle(169, 31, r, i ? grid : signal);
+        }
+    }
+
+    // A shifted trace is drawn on top of the main one, without redrawing the grid.
+    void drawScope(const int16_t* pcm, size_t count, int shift, uint16_t color) {
+        constexpr int left = 6, width = 228;
+        const int y = 77 + shift;
+        if (!shift) {
+            for (int x = left; x <= left+width; x += 19)
+                frame.drawFastVLine(x, y-10, 21, grid);
+            frame.drawFastHLine(left, y, width, grid);
+        }
         // Trigger at a rising zero crossing when possible, using the actual PCM block.
         const size_t samples = count*3/4;
         size_t start = 0;
@@ -120,7 +171,7 @@ private:
         for (size_t i=1; i<samples; ++i) {
             int nextY = y+waveOffset(pcm[start+i]);
             frame.drawLine(left+(i-1)*width/(samples-1),prevY,
-                           left+i*width/(samples-1),nextY,signal);
+                           left+i*width/(samples-1),nextY,color);
             prevY = nextY;
         }
     }

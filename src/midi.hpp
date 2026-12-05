@@ -14,6 +14,7 @@ class MidiInput {
     bool receiving = false;
     unsigned attack = 0;
     float bend = 0, modulation = 0, expression = 1;
+    bool changed = false;
 
     void byte(uint8_t b) {
         if (b == 0xf0) { used = 0; receiving = true; return; }
@@ -24,7 +25,7 @@ class MidiInput {
                 wire[3]!=1 || wire[4]>96 || used != size_t(5+2*wire[4])) return;
             for (size_t i=5; i<used; i+=2)
                 if (wire[i]>Closure || wire[i+1]>9) return;
-            length = wire[4]; cursor = 0;
+            length = wire[4]; cursor = 0; changed = true;
             for (int i=0;i<length;++i) phrase[i]={wire[5+i*2],wire[6+i*2]};
         } else if (b>=128 || used==sizeof(wire)) receiving=false;
         else wire[used++]=b;
@@ -53,6 +54,31 @@ class MidiInput {
     }
 
 public:
+    explicit MidiInput(unsigned firstAttack = 0) : attack(firstAttack) {}
+
+    // One complete channel message or SysEx, as stored in a MIDI file.
+    void message(const uint8_t* m, size_t size) {
+        if (size && m[0]==0xf0) { for (size_t i=0;i<size;++i) byte(m[i]); return; }
+        if (size!=3) return;
+        const uint8_t p[]={uint8_t(m[0]>>4),m[0],m[1],m[2]};
+        packet(p);
+    }
+
+    // Lyrics as consonant/shape pairs, for keeping them across power-off.
+    static constexpr size_t lyricBytes = 192;
+    bool takeLyricsChanged() { const bool c=changed; changed=false; return c; }
+    size_t saveLyrics(uint8_t* out) const {
+        for (int i=0;i<length;++i) { out[i*2]=phrase[i].consonant; out[i*2+1]=phrase[i].shape; }
+        return length*2u;
+    }
+    bool loadLyrics(const uint8_t* in, size_t size) {
+        if (size>lyricBytes || size%2) return false;
+        for (size_t i=0;i<size;i+=2) if (in[i]>Closure || in[i+1]>9) return false;
+        length=size/2; cursor=0;
+        for (int i=0;i<length;++i) phrase[i]={in[i*2],in[i*2+1]};
+        return true;
+    }
+
     void selectVowel(int v) {
         vowel=v; selected=true;
         if (depth) held[depth-1].mora.shape=v;
