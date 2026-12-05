@@ -116,7 +116,7 @@ public:
         }
         lastAttack=keys.attack;
         const float targetLevel = held ? keys.expression*sqrtf(keys.velocity) : 0;
-        const double baseStep = increment[pitch]*exp2f(keys.bend/12.f);
+        const double baseStep = static_cast<double>(increment[pitch])*exp2f(keys.bend/12.f);
         for (size_t i = 0; i < count; ++i) {
             amplitude += (targetLevel - amplitude) * (held ? .009f : .005f);
             if (!held && amplitude < .00002f) amplitude = 0;
