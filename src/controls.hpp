@@ -17,9 +17,9 @@ class Controls {
 public:
     Modes modes;
     bool loopRecord = false, loopPlay = false; // R and T went down in this update.
-    // Returns the song (0..2) whose key went down in this update, or -1.
+    // Returns the song (0..4) whose key went down in this update, or -1.
     int update(const char* held, size_t count) {
-        constexpr char table[] = "67890-=qweuirt";
+        constexpr char table[] = "67890-=qweuirtop";
         unsigned now = 0;
         for (size_t i = 0; i < count; ++i) {
             const char* found = held[i] ? std::strchr(table, held[i]) : nullptr;
@@ -40,6 +40,8 @@ public:
         loopPlay = pressed & (1u << 13);
         for (int s = 0; s < 3; ++s)
             if (pressed & (128u << s)) return s;
+        for (int s = 0; s < 2; ++s) // O: alphabet, P: kana chart.
+            if (pressed & (1u << (14 + s))) return 3 + s;
         return -1;
     }
 private:

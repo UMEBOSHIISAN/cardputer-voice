@@ -47,6 +47,72 @@ def number(data, i):
             return value, i
 
 
+# Letter names as (mora, milliseconds). A mora is kana, or a (consonant, shape) pair for the
+# sounds the kana table cannot spell: di, ti, je, zi.
+DI, TI, JE, ZI = (12, 1), (3, 1), (18, 3), (11, 1)
+LETTERS = (
+    ("え",), ("び",), ("し",), (DI,), ("い",), ("え", "ふ"), ("じ",),
+    ("え", "い", "ち"), ("あ", "い"), (JE,), ("け",), ("え", "る"), ("え", "む"), ("え", "ん"),
+    ("お",), ("ぴ",), ("きゅ",), ("あ", "る"), ("え", "す"), (TI,), ("ゆ",), ("ぶ", "い"),
+    ("だ", "ぶ", "りゅ"), ("え", "っ", "く", "す"), ("わ", "い"), (ZI,))
+# The alphabet song (the tune of "Twinkle, Twinkle", public domain): pitch and beats per letter.
+TUNE = ((60,1),(60,1),(67,1),(67,1),(69,1),(69,1),(67,2),(65,1),(65,1),(64,1),(64,1),
+        (62,.5),(62,.5),(62,.5),(62,.5),(60,2),(67,1),(67,1),(65,2),(64,1),(64,1),(62,2),
+        (67,1.5),(67,1.5),(65,2),(64,3))
+
+
+def spoken(phrase):
+    """Note and lyric events for [(pairs, pitch, milliseconds, pause)] phrases."""
+    lyrics, timed, at = [], [], 0
+    for pairs, pitch, length, pause in phrase:
+        share = length / len(pairs)
+        for pair in pairs:
+            lyrics.append(pair)
+            timed.append((round(at), bytes([0x90, pitch, 96])))
+            at += share
+            timed.append((round(at - 25), bytes([0x80, pitch, 0])))
+        at += pause
+    return [(0, sysex(lyrics))] + timed
+
+
+def alphabet():
+    assert len(LETTERS) == len(TUNE) == 26
+    phrase = []
+    for letter, (pitch, beats) in zip(LETTERS, TUNE):
+        pairs = letter_pairs(letter)
+        phrase.append((pairs, pitch, max(420 * beats, 190 * len(pairs)), 60))
+    return spoken(phrase)
+
+
+def gojuon():
+    rows = ("あいうえお", "かきくけこ", "さしすせそ", "たちつてと", "なにぬねの",
+            "はひふへほ", "まみむめも", "やゆよ", "らりるれろ", "わをん")
+    phrase = []
+    for row in rows:
+        for i, kana in enumerate(row):
+            last = i == len(row) - 1
+            phrase.append((morae(kana), (60, 62, 64, 65, 67)[i], 600 if last else 330,
+                           260 if last else 40))
+    return spoken(phrase)
+
+
+def letter_pairs(letter):
+    return [p for part in letter for p in ([part] if isinstance(part, tuple) else morae(part))]
+
+
+# One key, one sound: the letters, and the 46 kana in chart order.
+KANA = "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん"
+
+
+def sounds(name, entries):
+    rows = []
+    for text, pairs in entries:
+        assert 1 <= len(pairs) <= 4
+        flat = ",".join(str(b) for pair in pairs for b in pair)
+        rows.append(f'    {{"{text}", {len(pairs)}, {{{flat}}}}},')
+    return [f"inline constexpr Sound {name}[] = {{", *rows, "};"]
+
+
 def events(path):
     data = path.read_bytes()
     fmt, tracks, division = struct.unpack(">HHH", data[8:14])
@@ -81,12 +147,16 @@ def generate():
              "struct Song { const char* label; const SongEvent* events; uint16_t count;",
              "    uint16_t notes; const uint8_t* bytes; };", ""]
     names = []
-    for index, (name, label) in enumerate(SONGS):
+    sources = []
+    for name, label in SONGS:
         found = list(events(ROOT / "mac" / (name + ".mid")))
         launcher = (ROOT / "mac" / (name + "を歌う.command")).read_text(encoding="utf-8")
         lyrics = re.search(r'load\.arguments=\["([^"]+)"\]', launcher)
         if lyrics:
             found.insert(0, (0, sysex(morae(lyrics.group(1)))))
+        sources.append((name, label, found))
+    sources += [("ABC (generated)", "ABC", alphabet()), ("五十音 (generated)", "AIUEO", gojuon())]
+    for index, (name, label, found) in enumerate(sources):
         notes = sum(1 for _, m in found if m[0] >> 4 == 9 and m[2])
         loads = [m for _, m in found if m[0] == 0xF0]
         assert loads and sum(m[5] for m in loads) == notes, (name, notes)
@@ -99,7 +169,10 @@ def generate():
         lines.append(f"inline constexpr SongEvent songEvents{index}[] = {{{','.join(rows)}}};")
         names.append(f'    {{"{label}", songEvents{index}, {len(rows)}, {notes}, songBytes{index}}},')
     lines += ["", "inline constexpr Song songs[] = {", *names, "};",
-              f"constexpr int songCount = {len(SONGS)};", ""]
+              f"constexpr int songCount = {len(sources)};", "",
+              "struct Sound { const char* text; uint8_t count; uint8_t pairs[8]; };",
+              *sounds("letterSounds", [(chr(65 + i), letter_pairs(l)) for i, l in enumerate(LETTERS)]),
+              *sounds("kanaSounds", [(k, morae(k)) for k in KANA]), ""]
     return "\n".join(lines)
 
 

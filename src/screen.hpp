@@ -44,6 +44,23 @@ public:
         }
     }
 
+    // The letter or kana being spoken, top right.
+    void spell(const char* text) {
+        auto& lcd = M5Cardputer.Display;
+        lcd.fillRect(126, 0, 114, 18, bg);
+        lcd.setTextColor(signal, bg);
+        lcd.setFont(&fonts::lgfxJapanGothic_16);
+        lcd.drawString(text, 180, 1);
+    }
+    void spellFooter(bool kana) {
+        auto& lcd = M5Cardputer.Display;
+        lcd.fillRect(0, 115, 240, 20, bg);
+        lcd.setFont(&fonts::lgfxJapanGothic_12);
+        lcd.setTextColor(signal, bg);
+        lcd.drawString(kana ? "`段あ〜 Q段せ〜 A段ひ〜 Z段よ〜 TAB" : "ABC: 英字キーで読む   TAB:かな", 3, 119);
+        lcd.setFont(&fonts::Font0);
+    }
+
     // Bottom lines: the key guide until something is on, then what is on.
     void footer(const Modes& modes, int song, Looper::State loop = Looper::Empty,
                 bool noImu = false) {
@@ -54,7 +71,7 @@ public:
             lcd.setTextColor(bone, bg);
             lcd.drawString("ZXCVBNM,+SDGHJ 1-5", 3, 117);
             lcd.setTextColor(tongue, bg);
-            lcd.drawString("QWE:SONG R/T:LOOP", 135, 117);
+            lcd.drawString("QWEOP:SONG TAB:ABC", 129, 117);
             lcd.setTextColor(signal, bg);
             lcd.drawString("6-9:FX 0:MIDI U:ROBO I:TILT -=:OCT", 3, 126);
             return;

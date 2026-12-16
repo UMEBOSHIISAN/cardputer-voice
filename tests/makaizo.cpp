@@ -1,6 +1,10 @@
 #include "../src/effects.hpp"
 #include "../src/looper.hpp"
 #include "../src/tilt.hpp"
+#include "../src/player.hpp"
+#include "../src/speller.hpp"
+#include <set>
+#include <string>
 #include <cassert>
 #include <cstdio>
 #include <vector>
@@ -76,5 +80,44 @@ int main() {
     t.sample(-.8f,.1f); for (int i = 0; i < 200; ++i) t.glide(5);
     assert(t.bend < -6.9f);
     t.reset(); assert(t.bend == 0 && t.modulation == 0);
+    c.update("",0); assert(c.update("o",1) == 3 && c.update("p",1) == 4 && songCount == 5);
+    // The recitals: every letter and kana is sung, in order.
+    for (int n = 3; n < 5; ++n) {
+        SongPlayer p; p.toggle(n,0);
+        std::vector<int> sung; unsigned last = 0x40000000u; uint32_t at = 0;
+        while (p.playing() >= 0) {
+            Keys now; p.apply(now);
+            if (now.midiPitch >= 0 && now.attack != last) {
+                last = now.attack; sung.push_back(now.consonant*10 + now.vowel + (now.palatal ? 5 : 0));
+            }
+            p.tick(++at); assert(at < 60000);
+        }
+        assert(int(sung.size()) == songs[n].notes);
+        if (n == 4) assert(sung.size() == 46 && sung[0] == 0 && sung[5] == K*10 && sung[45] == Nasal*10+2);
+        else assert(sung[0] == 3 && sung[1] == B*10+1 && sung[3] == D*10+1 && sung.back() == Z*10+1);
+        std::printf("recital %s: %zu morae, %.1f s\n", songs[n].label, sung.size(), at/1000.);
+    }
+    // One key, one sound.
+    Speller sp; const char tab = 0x2b;
+    assert(!sp.update("a",1,0) && !sp.active());
+    assert(sp.update(&tab,1,1) && sp.mode() == Speller::Letters); sp.update("",0,2);
+    sp.update("w",1,10); assert(std::string(sp.text()) == "W");
+    Keys w; sp.apply(w,0); assert(w.consonant == D && w.vowel == 0 && w.midiPitch == 60);
+    sp.update("",0,210); Keys w2; sp.apply(w2,0); assert(w2.consonant == B && w2.attack != w.attack);
+    sp.update("",0,2000); assert(!sp.active());
+    sp.update(&tab,1,2001); sp.update("",0,2002); assert(sp.mode() == Speller::Kana);
+    const std::string order = "`1234567890-=qwertyuiop[]\\asdfghjkl;'zxcvbnm,.";
+    assert(order.size() == 46);
+    std::set<std::string> said; uint32_t at = 3000;
+    for (char c : order) {
+        sp.update(&c,1,at); if (sp.active()) said.insert(sp.text());
+        sp.update(&c,1,at+5000); assert(!said.empty() && sp.active()); // held keys sustain
+        sp.update("",0,at+5001); assert(!sp.active()); at += 6000;
+        if (said.size() == 46) break;
+    }
+    assert(said.size() == 46);
+    sp.update("`",1,at); assert(std::string(sp.text()) == "あ"); sp.update("",0,at+400);
+    sp.update(".",1,at+500); assert(std::string(sp.text()) == "ん");
+    assert(sp.update(&tab,1,at+600) && sp.mode() == Speller::Off && !sp.active());
     std::puts("PASS: black keys, looper, shared voice tables, robot, tilt");
 }

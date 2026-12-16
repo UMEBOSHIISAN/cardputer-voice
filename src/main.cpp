@@ -4,6 +4,7 @@
 #include "midi_usb.hpp"
 #include "effects.hpp"
 #include "tilt.hpp"
+#include "speller.hpp"
 
 namespace {
 Voice voice;
@@ -16,6 +17,7 @@ Effects effects;
 Voice loopVoice;
 Looper looper;
 Tilt tilt;
+Speller speller;
 int16_t loopBuffer[128];
 uint32_t lastTilt=0, lastGlide=0;
 Looper::State shownLoop=Looper::Empty;
@@ -93,6 +95,14 @@ void loop() {
     const int lastConsonant=keys.consonant;
     bool lastGlide=keys.palatal;
     const uint32_t now=millis();
+    // While spelling, every key is a letter: the instrument sees none of them.
+    if (speller.update(held,count,now)) {
+        player.stop();
+        shownSong=-2; // Redraw the bottom lines.
+        if (speller.mode()==Speller::Off) screen.select(Keys{});
+        else screen.spell(speller.mode()==Speller::Letters ? "ABC" : "かな");
+    }
+    if (speller.mode()!=Speller::Off) count=0;
     const int song=controls.update(held,count);
     localKeys.octave=controls.modes.octave;
     localKeys.update(held,count);
@@ -127,6 +137,7 @@ void loop() {
     keys=localKeys;
     midi.apply(keys);
     player.apply(keys);
+    speller.apply(keys,controls.modes.octave);
     if (controls.modes.vibrato) keys.modulation=std::max(keys.modulation,.8f);
     keys.bend+=tilt.bend;
     keys.modulation=std::max(keys.modulation,tilt.modulation);
@@ -143,12 +154,17 @@ void loop() {
         if (!speaker.playRaw(pcm, frames, Voice::rate, false, 1, 0)) break;
         nextBuffer = (nextBuffer + 1) % 3;
     }
-    if (keys.soundingNote()!=lastNote || keys.vowel!=lastVowel || keys.consonant!=lastConsonant || keys.palatal!=lastGlide) screen.select(keys);
+    // While spelling, the top right shows the letter itself.
+    if (speller.mode()==Speller::Off && (keys.soundingNote()!=lastNote || keys.vowel!=lastVowel || keys.consonant!=lastConsonant || keys.palatal!=lastGlide)) screen.select(keys);
     if (player.playing()!=shownSong || controls.modes!=shownModes || looper.state()!=shownLoop) {
         shownSong=player.playing(); shownModes=controls.modes;
         shownLoop=looper.state();
-        screen.footer(shownModes,shownSong,shownLoop,!imu);
+        if (speller.mode()==Speller::Off) screen.footer(shownModes,shownSong,shownLoop,!imu);
+        else screen.spellFooter(speller.mode()==Speller::Kana);
     }
+    static const char* shownText="";
+    if (speller.active() && speller.text()!=shownText) { shownText=speller.text(); screen.spell(shownText); }
+    if (!speller.active()) shownText="";
     screen.update(keys, buffers[(nextBuffer + 2) % 3], frames, millis(), controls.modes, player.progress(millis()));
     delay(1);
 }
